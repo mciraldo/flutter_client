@@ -57,65 +57,71 @@ class MessageTranslationService {
     if (message.content.trim().isEmpty) {
       return message;
     }
-    final MessageTranslationSource? source = await _firstAvailable();
-    if (source == null) {
+    final List<MessageTranslationSource> sources = await _availableSources();
+    if (sources.isEmpty) {
       throw const MessageTranslationUnavailableException();
     }
-    try {
-      final List<String> protectedParts = <String>[];
-      final String translatableContent = message.content.replaceAllMapped(
-        _protectedMessageContent,
-        (Match match) {
-          final int index = protectedParts.length;
-          protectedParts.add(match.group(0)!);
-          return 'ZXQFLUXERPART${index}ENDZXQ';
-        },
-      );
-      final TranslatedText result = await source.translate(
-        text: translatableContent,
-        targetLanguage: targetLanguage,
-      );
-      String translatedContent = result.translatedContent;
-      for (int i = 0; i < protectedParts.length; i++) {
-        final String placeholder = 'ZXQFLUXERPART${i}ENDZXQ';
-        if (!translatedContent.contains(placeholder)) {
-          throw const MessageTranslationFailedException(
-            'protected text changed',
+    final List<String> protectedParts = <String>[];
+    final String translatableContent = message.content.replaceAllMapped(
+      _protectedMessageContent,
+      (Match match) {
+        final int index = protectedParts.length;
+        protectedParts.add(match.group(0)!);
+        return 'ZXQFLUXERPART${index}ENDZXQ';
+      },
+    );
+    Object? lastError;
+    for (final MessageTranslationSource source in sources) {
+      try {
+        final TranslatedText result = await source.translate(
+          text: translatableContent,
+          targetLanguage: targetLanguage,
+        );
+        String translatedContent = result.translatedContent;
+        for (int i = 0; i < protectedParts.length; i++) {
+          final String placeholder = 'ZXQFLUXERPART${i}ENDZXQ';
+          if (!translatedContent.contains(placeholder)) {
+            throw const MessageTranslationFailedException(
+              'protected text changed',
+            );
+          }
+          translatedContent = translatedContent.replaceFirst(
+            placeholder,
+            protectedParts[i],
           );
         }
-        translatedContent = translatedContent.replaceFirst(
-          placeholder,
-          protectedParts[i],
+        final MessageTranslation translation = MessageTranslation(
+          translatedContent: translatedContent,
+          sourceLanguageCode: result.sourceLanguageCode,
+          sourceContent: message.content,
+          targetLanguageCode: result.targetLanguageCode,
         );
+        // The database is only a cache. A local migration or write lock must
+        // never turn a successful on-device translation into a visible failure.
+        try {
+          await _messageDao.saveTranslation(
+            channelId: message.channelId,
+            messageId: message.id,
+            translation: translation,
+          );
+        } on Object catch (error, stackTrace) {
+          debugPrint(
+            'Unable to cache message translation: $error\n$stackTrace',
+          );
+        }
+        return message.copyWith(translation: translation);
+      } on MessageTranslationCancelledException {
+        rethrow;
+      } on Object catch (error) {
+        // A device can expose both ML Kit and the Android system translator;
+        // try the next local source before reporting a failure.
+        lastError = error;
       }
-      final MessageTranslation translation = MessageTranslation(
-        translatedContent: translatedContent,
-        sourceLanguageCode: result.sourceLanguageCode,
-        sourceContent: message.content,
-        targetLanguageCode: result.targetLanguageCode,
-      );
-      // The database is only a cache. A local migration or write lock must
-      // never turn a successful on-device translation into a visible failure.
-      // Return the translated message even when persisting the cache fails.
-      try {
-        await _messageDao.saveTranslation(
-          channelId: message.channelId,
-          messageId: message.id,
-          translation: translation,
-        );
-      } on Object catch (error, stackTrace) {
-        debugPrint('Unable to cache message translation: $error\n$stackTrace');
-      }
-      return message.copyWith(translation: translation);
-    } on MessageTranslationUnavailableException {
-      rethrow;
-    } on MessageTranslationUnsupportedLanguageException {
-      rethrow;
-    } on MessageTranslationCancelledException {
-      rethrow;
-    } on Object catch (error) {
-      throw MessageTranslationFailedException(error);
     }
+    if (lastError is MessageTranslationUnsupportedLanguageException) {
+      throw lastError!;
+    }
+    throw MessageTranslationFailedException(lastError);
   }
 
   Future<Message> setShowOriginal({
@@ -146,11 +152,18 @@ class MessageTranslationService {
   }
 
   Future<MessageTranslationSource?> _firstAvailable() async {
+    final List<MessageTranslationSource> sources = await _availableSources();
+    return sources.isEmpty ? null : sources.first;
+  }
+
+  Future<List<MessageTranslationSource>> _availableSources() async {
+    final List<MessageTranslationSource> available =
+        <MessageTranslationSource>[];
     for (final MessageTranslationSource source in _sources) {
       if (await source.isAvailable()) {
-        return source;
+        available.add(source);
       }
     }
-    return null;
+    return available;
   }
 }
