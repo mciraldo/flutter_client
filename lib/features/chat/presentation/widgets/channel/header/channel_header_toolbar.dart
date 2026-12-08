@@ -28,7 +28,6 @@ import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/sea
 import 'package:fluxer_app/features/chat/providers/core/chat_view_model.dart';
 import 'package:fluxer_app/features/chat/providers/messages/message_translation_provider.dart';
 import 'package:fluxer_app/features/chat/utils/channel_header_utils.dart';
-import 'package:fluxer_app/features/chat/utils/messages/message_translate_offer.dart';
 import 'package:fluxer_app/features/dm/domain/dm_channel_types.dart';
 import 'package:fluxer_app/features/dm/domain/dm_conversation.dart';
 import 'package:fluxer_app/features/dm/domain/group_dm_utils.dart';
@@ -632,6 +631,23 @@ Future<void> configureChannelTranslation(
   _autoTranslationErrorShown.remove(channelId);
   if (context.mounted) {
     ref.invalidate(channelTranslationPreferenceProvider(channelId));
+    final List<Message> loadedMessages = ref.read(
+      chatViewModelProvider.select(
+        (state) =>
+            state.channelId == channelId ? state.messages : const <Message>[],
+      ),
+    );
+    // Start immediately after the user chooses the language. Relying only on
+    // the next widget rebuild made the active icon appear without translating
+    // the messages already visible on screen.
+    unawaited(
+      translateLoadedMessages(
+        context,
+        ref,
+        loadedMessages,
+        targetLanguage: language,
+      ),
+    );
   }
 }
 
@@ -677,15 +693,8 @@ Future<void> translateLoadedMessages(
     }
     activeTranslations.add(message.id);
     try {
-      final String? detected = await service.detectLanguage(
-        translatableMessageText(message.content),
-      );
       if (!context.mounted) {
         return;
-      }
-      if (detected == null ||
-          detected.toLowerCase() == targetLanguage.toLowerCase()) {
-        continue;
       }
       final Message translated = await service.translateMessage(
         message: message,
