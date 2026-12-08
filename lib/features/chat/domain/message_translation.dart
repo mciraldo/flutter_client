@@ -78,7 +78,12 @@ class MessageTranslationUnavailableException implements Exception {
 }
 
 class MessageTranslationFailedException implements Exception {
-  const MessageTranslationFailedException();
+  const MessageTranslationFailedException([this.cause]);
+
+  final Object? cause;
+
+  @override
+  String toString() => 'MessageTranslationFailedException: $cause';
 }
 
 class MessageTranslationUnsupportedLanguageException implements Exception {

@@ -78,7 +78,9 @@ class MessageTranslationService {
       for (int i = 0; i < protectedParts.length; i++) {
         final String placeholder = 'ZXQFLUXERPART${i}ENDZXQ';
         if (!translatedContent.contains(placeholder)) {
-          throw const MessageTranslationFailedException();
+          throw const MessageTranslationFailedException(
+            'protected text changed',
+          );
         }
         translatedContent = translatedContent.replaceFirst(
           placeholder,
@@ -103,8 +105,8 @@ class MessageTranslationService {
       rethrow;
     } on MessageTranslationCancelledException {
       rethrow;
-    } on Object {
-      throw const MessageTranslationFailedException();
+    } on Object catch (error) {
+      throw MessageTranslationFailedException(error);
     }
   }
 

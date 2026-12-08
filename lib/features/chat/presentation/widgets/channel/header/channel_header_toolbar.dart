@@ -17,6 +17,7 @@ import 'package:fluxer_app/features/chat/data/message_translation_service.dart';
 import 'package:fluxer_app/features/chat/domain/channel_header_overflow_layout.dart';
 import 'package:fluxer_app/features/chat/domain/channel_header_overflow_slot.dart';
 import 'package:fluxer_app/features/chat/domain/message.dart';
+import 'package:fluxer_app/features/chat/domain/message_translation.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/channel_header_icon_button.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/channel_notification_settings_button.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/channel_pins_overlay_button.dart';
@@ -27,6 +28,7 @@ import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/sea
 import 'package:fluxer_app/features/chat/providers/core/chat_view_model.dart';
 import 'package:fluxer_app/features/chat/providers/messages/message_translation_provider.dart';
 import 'package:fluxer_app/features/chat/utils/channel_header_utils.dart';
+import 'package:fluxer_app/features/chat/utils/messages/message_translate_offer.dart';
 import 'package:fluxer_app/features/dm/domain/dm_channel_types.dart';
 import 'package:fluxer_app/features/dm/domain/dm_conversation.dart';
 import 'package:fluxer_app/features/dm/domain/group_dm_utils.dart';
@@ -624,8 +626,25 @@ Future<void> configureChannelTranslation(
     language,
   );
   await preferences.setBool('channel_translate_enabled_$channelId', true);
+  _autoTranslationFailures.removeWhere(
+    (key, _) => key.startsWith('$channelId:'),
+  );
+  _autoTranslationErrorShown.remove(channelId);
   if (context.mounted) {
     ref.invalidate(channelTranslationPreferenceProvider(channelId));
+  }
+}
+
+// Avoid retrying the same failed message on every rebuild. Editing a message
+// changes its content, so it remains eligible for a new attempt.
+final Map<String, String> _autoTranslationFailures = <String, String>{};
+final Set<String> _autoTranslationErrorShown = <String>{};
+
+void _rememberAutoTranslationFailure(String key, String fingerprint) {
+  _autoTranslationFailures.remove(key);
+  _autoTranslationFailures[key] = fingerprint;
+  if (_autoTranslationFailures.length > 256) {
+    _autoTranslationFailures.remove(_autoTranslationFailures.keys.first);
   }
 }
 
@@ -647,17 +666,25 @@ Future<void> translateLoadedMessages(
             message.translation?.targetLanguageCode == targetLanguage)) {
       continue;
     }
+    final String failureKey = '${message.channelId}:${message.id}';
+    final String fingerprint = '$targetLanguage:${message.content}';
+    if (_autoTranslationFailures[failureKey] == fingerprint) {
+      continue;
+    }
     final Set<String> translating = ref.read(translatingMessageIdsProvider);
     if (translating.contains(message.id)) {
       continue;
     }
     activeTranslations.add(message.id);
     try {
-      final String? detected = await service.detectLanguage(message.content);
+      final String? detected = await service.detectLanguage(
+        translatableMessageText(message.content),
+      );
       if (!context.mounted) {
         return;
       }
-      if (detected?.toLowerCase() == targetLanguage.toLowerCase()) {
+      if (detected == null ||
+          detected.toLowerCase() == targetLanguage.toLowerCase()) {
         continue;
       }
       final Message translated = await service.translateMessage(
@@ -673,8 +700,14 @@ Future<void> translateLoadedMessages(
             messageId: translated.id,
             translation: translated.translation,
           );
-    } on Object {
-      if (context.mounted) {
+    } on MessageTranslationUnsupportedLanguageException {
+      _rememberAutoTranslationFailure(failureKey, fingerprint);
+      continue;
+    } on Object catch (error, stackTrace) {
+      _rememberAutoTranslationFailure(failureKey, fingerprint);
+      debugPrint('Automatic message translation failed: $error\n$stackTrace');
+      if (context.mounted &&
+          _autoTranslationErrorShown.add(message.channelId)) {
         ref
             .read(toastProvider.notifier)
             .show(
@@ -686,7 +719,7 @@ Future<void> translateLoadedMessages(
               ),
             );
       }
-      break;
+      continue;
     } finally {
       activeTranslations.remove(message.id);
     }
