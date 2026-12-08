@@ -144,7 +144,7 @@ class ChannelHeaderToolbar extends ConsumerWidget {
     if (targetId != null && (translationSettings?.enabled ?? false)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(
-          _translateLoadedMessages(
+          translateLoadedMessages(
             context,
             ref,
             loadedMessages,
@@ -153,7 +153,7 @@ class ChannelHeaderToolbar extends ConsumerWidget {
         );
       });
     } else if (targetId != null && translationSettings != null) {
-      unawaited(_restoreLoadedMessages(context, ref, loadedMessages));
+      unawaited(restoreLoadedMessages(context, ref, loadedMessages));
     }
     final bool hasUnreadPins =
         targetId != null &&
@@ -252,7 +252,7 @@ class ChannelHeaderToolbar extends ConsumerWidget {
                 ref.watch(messageTranslationAvailableProvider).asData?.value ??
                 false,
             onPressed: () => unawaited(
-              _configureChannelTranslation(
+              configureChannelTranslation(
                 context,
                 ref,
                 channelId: targetId,
@@ -575,7 +575,7 @@ class _FavoriteStarButton extends ConsumerWidget {
   }
 }
 
-Future<void> _configureChannelTranslation(
+Future<void> configureChannelTranslation(
   BuildContext context,
   WidgetRef ref, {
   required String channelId,
@@ -629,7 +629,7 @@ Future<void> _configureChannelTranslation(
   }
 }
 
-Future<void> _translateLoadedMessages(
+Future<void> translateLoadedMessages(
   BuildContext context,
   WidgetRef ref,
   List<Message> messages, {
@@ -693,7 +693,7 @@ Future<void> _translateLoadedMessages(
   }
 }
 
-Future<void> _restoreLoadedMessages(
+Future<void> restoreLoadedMessages(
   BuildContext context,
   WidgetRef ref,
   List<Message> messages,

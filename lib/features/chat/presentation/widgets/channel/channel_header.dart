@@ -17,6 +17,8 @@ import 'package:fluxer_app/features/chat/presentation/sheets/channel_details_she
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/chat_back_button.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/channel_header_left_section.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/channel_header_toolbar.dart';
+import 'package:fluxer_app/features/chat/domain/message.dart';
+import 'package:fluxer_app/features/chat/providers/messages/message_translation_provider.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/dm_header_avatar.dart';
 import 'package:fluxer_app/features/chat/providers/core/chat_back_button_unread_provider.dart';
 import 'package:fluxer_app/features/chat/providers/core/chat_view_model.dart';
@@ -301,6 +303,35 @@ class ChannelHeader extends ConsumerWidget {
       appearancePreferencesProvider.select((s) => s.showFavorites),
     );
     final String? targetChannelId = channel?.id ?? dm?.id;
+    final AsyncValue<({bool enabled, String language})> translationPreference =
+        targetChannelId == null
+        ? const AsyncValue.data((enabled: false, language: 'it'))
+        : ref.watch(channelTranslationPreferenceProvider(targetChannelId));
+    final List<Message> loadedMessages = ref.watch(
+      chatViewModelProvider.select(
+        (state) => state.channelId == targetChannelId
+            ? state.messages
+            : const <Message>[],
+      ),
+    );
+    final ({bool enabled, String language})? translationSettings =
+        translationPreference.asData?.value;
+    if (targetChannelId != null && (translationSettings?.enabled ?? false)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(
+          translateLoadedMessages(
+            context,
+            ref,
+            loadedMessages,
+            targetLanguage: translationSettings!.language,
+          ),
+        );
+      });
+    } else if (targetChannelId != null && translationSettings != null) {
+      unawaited(restoreLoadedMessages(context, ref, loadedMessages));
+    }
+    final bool translationAvailable =
+        ref.watch(messageTranslationAvailableProvider).asData?.value ?? false;
     final bool isFavorite =
         showFavorites &&
         targetChannelId != null &&
@@ -447,6 +478,26 @@ class ChannelHeader extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 spacing: 8,
                 children: [
+                  if (showMessageActions && targetChannelId != null)
+                    FluxerButton.circle(
+                      icon: PhosphorIconsBold.translate,
+                      variant: translationSettings?.enabled ?? false
+                          ? FluxerButtonVariant.primary
+                          : FluxerButtonVariant.secondary,
+                      size: FluxerButtonSize.small,
+                      iconSize: 20,
+                      semanticLabel: l10n.chatMessageTranslate,
+                      onPressed: translationAvailable
+                          ? () => unawaited(
+                              configureChannelTranslation(
+                                context,
+                                ref,
+                                channelId: targetChannelId,
+                                current: translationSettings,
+                              ),
+                            )
+                          : null,
+                    ),
                   if (showMessageActions &&
                       showFavorites &&
                       !isPersonalNotes &&
