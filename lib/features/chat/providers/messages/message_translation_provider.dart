@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxer_app/core/providers/database_provider.dart';
-import 'package:fluxer_app/features/chat/data/local_device_translation_source.dart';
+import 'package:fluxer_app/features/chat/data/google_mlkit_translation_source.dart';
 import 'package:fluxer_app/features/chat/data/message_translation_service.dart';
 import 'package:fluxer_app/features/chat/domain/message.dart';
 import 'package:fluxer_app/features/chat/utils/messages/message_translate_offer.dart';
@@ -15,7 +15,7 @@ part 'message_translation_provider.g.dart';
 MessageTranslationService messageTranslationService(Ref ref) {
   return MessageTranslationService(
     messageDao: ref.watch(fluxerDatabaseProvider).messageDao,
-    sources: <LocalDeviceTranslationSource>[LocalDeviceTranslationSource()],
+    sources: <GoogleMlKitTranslationSource>[GoogleMlKitTranslationSource()],
   );
 }
 
