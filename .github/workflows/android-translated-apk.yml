@@ -65,6 +65,9 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
+      - name: Resolve package dependencies
+        run: bash tool/pub_get_packages.sh
+
       - name: Generate sources
         run: dart run build_runner build
 
