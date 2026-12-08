@@ -184,6 +184,20 @@ android {
                     localProperties = localProperties,
                 )
         }
+        create("translated") {
+            dimension = "environment"
+            applicationIdSuffix = ".translated"
+            versionNameSuffix = "-translated"
+            manifestPlaceholders["appLabel"] = "Fluxer Tradotto"
+            manifestPlaceholders["buildEnvironment"] = "stable"
+            manifestPlaceholders["appIconAliasPrefix"] = "com.fluxer.MainActivity"
+            manifestPlaceholders["measureApiKey"] =
+                readMeasureAndroidApiKey(
+                    environment = "stable",
+                    measureProperties = measureProperties,
+                    localProperties = localProperties,
+                )
+        }
         create("beta") {
             dimension = "environment"
             manifestPlaceholders["appLabel"] = "Fluxer Beta"

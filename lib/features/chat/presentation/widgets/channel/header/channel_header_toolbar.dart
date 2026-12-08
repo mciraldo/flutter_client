@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxer_app/core/desktop/updater/oxygen_update_provider.dart';
 import 'package:fluxer_app/core/limits/instance_limit_provider.dart';
@@ -12,8 +13,10 @@ import 'package:fluxer_app/features/channels/domain/channel.dart';
 import 'package:fluxer_app/features/channels/presentation/sheets/channel_follow_sheet.dart';
 import 'package:fluxer_app/features/channels/providers/channel_list_view_model.dart';
 import 'package:fluxer_app/features/channels/providers/unread_provider.dart';
+import 'package:fluxer_app/features/chat/data/message_translation_service.dart';
 import 'package:fluxer_app/features/chat/domain/channel_header_overflow_layout.dart';
 import 'package:fluxer_app/features/chat/domain/channel_header_overflow_slot.dart';
+import 'package:fluxer_app/features/chat/domain/message.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/channel_header_icon_button.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/channel_notification_settings_button.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/channel_pins_overlay_button.dart';
@@ -21,6 +24,8 @@ import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/mem
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/overflow_button.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/oxygen_update_header_button.dart';
 import 'package:fluxer_app/features/chat/presentation/widgets/channel/header/search_toggle.dart';
+import 'package:fluxer_app/features/chat/providers/core/chat_view_model.dart';
+import 'package:fluxer_app/features/chat/providers/messages/message_translation_provider.dart';
 import 'package:fluxer_app/features/chat/utils/channel_header_utils.dart';
 import 'package:fluxer_app/features/dm/domain/dm_channel_types.dart';
 import 'package:fluxer_app/features/dm/domain/dm_conversation.dart';
@@ -49,6 +54,41 @@ import 'package:fluxer_app/material_ui.dart';
 import 'package:fluxer_app/shared/icons/phosphor.dart';
 import 'package:fluxer_app/shared/providers/input_modality_provider.dart';
 import 'package:fluxer_dart/constants.dart';
+import 'package:riverpod/misc.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+final FutureProviderFamily<({bool enabled, String language}), String>
+channelTranslationPreferenceProvider =
+    FutureProvider.family<({bool enabled, String language}), String>((
+      ref,
+      channelId,
+    ) async {
+      final SharedPreferences preferences =
+          await SharedPreferences.getInstance();
+      return (
+        enabled:
+            preferences.getBool('channel_translate_enabled_$channelId') ??
+            false,
+        language:
+            preferences.getString('channel_translate_language_$channelId') ??
+            'it',
+      );
+    });
+
+const Map<String, String> _translationLanguages = <String, String>{
+  'it': 'Italiano',
+  'en': 'English',
+  'fr': 'Français',
+  'de': 'Deutsch',
+  'es': 'Español',
+  'pt': 'Português',
+  'ru': 'Русский',
+  'ja': '日本語',
+  'ko': '한국어',
+  'zh': '中文',
+  'nl': 'Nederlands',
+  'pl': 'Polski',
+};
 
 class ChannelHeaderToolbar extends ConsumerWidget {
   const ChannelHeaderToolbar({
@@ -89,6 +129,32 @@ class ChannelHeaderToolbar extends ConsumerWidget {
     final Channel? channel = this.channel;
     final DmConversation? dm = this.dm;
     final String? targetId = channel?.id ?? dm?.id;
+    final AsyncValue<({bool enabled, String language})>? translationPreference =
+        targetId == null
+        ? null
+        : ref.watch(channelTranslationPreferenceProvider(targetId));
+    final List<Message> loadedMessages = ref.watch(
+      chatViewModelProvider.select(
+        (state) =>
+            state.channelId == targetId ? state.messages : const <Message>[],
+      ),
+    );
+    final ({bool enabled, String language})? translationSettings =
+        translationPreference?.asData?.value;
+    if (targetId != null && (translationSettings?.enabled ?? false)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(
+          _translateLoadedMessages(
+            context,
+            ref,
+            loadedMessages,
+            targetLanguage: translationSettings!.language,
+          ),
+        );
+      });
+    } else if (targetId != null && translationSettings != null) {
+      unawaited(_restoreLoadedMessages(context, ref, loadedMessages));
+    }
     final bool hasUnreadPins =
         targetId != null &&
         (ref.watch(channelUnreadProvider(targetId)).value?.hasUnreadPins ??
@@ -177,6 +243,23 @@ class ChannelHeaderToolbar extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: usesDesktopPointerUi(context) ? 8 : 0,
       children: [
+        if (targetId != null)
+          ChannelHeaderIconButton(
+            icon: PhosphorIconsBold.translate,
+            label: l10n.chatMessageTranslate,
+            isActive: translationSettings?.enabled ?? false,
+            enabled:
+                ref.watch(messageTranslationAvailableProvider).asData?.value ??
+                false,
+            onPressed: () => unawaited(
+              _configureChannelTranslation(
+                context,
+                ref,
+                channelId: targetId,
+                current: translationSettings,
+              ),
+            ),
+          ),
         if (overflow.isShown(ChannelHeaderOverflowSlot.notifications))
           if (showGuildNotifications)
             buildChannelNotificationButton(channel: channel)
@@ -489,6 +572,152 @@ class _FavoriteStarButton extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+Future<void> _configureChannelTranslation(
+  BuildContext context,
+  WidgetRef ref, {
+  required String channelId,
+  required ({bool enabled, String language})? current,
+}) async {
+  final SharedPreferences preferences = await SharedPreferences.getInstance();
+  if (!context.mounted) {
+    return;
+  }
+  if (current?.enabled ?? false) {
+    await preferences.setBool('channel_translate_enabled_$channelId', false);
+    if (context.mounted) {
+      ref.invalidate(channelTranslationPreferenceProvider(channelId));
+    }
+    return;
+  }
+  if (!context.mounted) {
+    return;
+  }
+  final FluxerLocalizations l10n = FluxerLocalizations.of(context);
+  final String? language = await FluxerModal.show<String>(
+    context,
+    title: l10n.chatMessageTranslate,
+    builder: (BuildContext context, VoidCallback close) => Column(
+      children: _translationLanguages.entries
+          .map(
+            (entry) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: FluxerButton.secondary(
+                label: entry.value,
+                onPressed: () => Navigator.of(context).pop(entry.key),
+              ),
+            ),
+          )
+          .toList(),
+    ),
+  );
+  if (!context.mounted) {
+    return;
+  }
+  if (language == null) {
+    return;
+  }
+  await preferences.setString(
+    'channel_translate_language_$channelId',
+    language,
+  );
+  await preferences.setBool('channel_translate_enabled_$channelId', true);
+  if (context.mounted) {
+    ref.invalidate(channelTranslationPreferenceProvider(channelId));
+  }
+}
+
+Future<void> _translateLoadedMessages(
+  BuildContext context,
+  WidgetRef ref,
+  List<Message> messages, {
+  required String targetLanguage,
+}) async {
+  final MessageTranslationService service = ref.read(
+    messageTranslationServiceProvider,
+  );
+  final TranslatingMessageIds activeTranslations = ref.read(
+    translatingMessageIdsProvider.notifier,
+  );
+  for (final Message message in messages) {
+    if (message.content.trim().isEmpty ||
+        (message.hasValidTranslation &&
+            message.translation?.targetLanguageCode == targetLanguage)) {
+      continue;
+    }
+    final Set<String> translating = ref.read(translatingMessageIdsProvider);
+    if (translating.contains(message.id)) {
+      continue;
+    }
+    activeTranslations.add(message.id);
+    try {
+      final String? detected = await service.detectLanguage(message.content);
+      if (!context.mounted) {
+        return;
+      }
+      if (detected?.toLowerCase() == targetLanguage.toLowerCase()) {
+        continue;
+      }
+      final Message translated = await service.translateMessage(
+        message: message,
+        targetLanguage: targetLanguage,
+      );
+      if (!context.mounted) {
+        return;
+      }
+      ref
+          .read(chatViewModelProvider.notifier)
+          .applyMessageTranslation(
+            messageId: translated.id,
+            translation: translated.translation,
+          );
+    } on Object {
+      if (context.mounted) {
+        ref
+            .read(toastProvider.notifier)
+            .show(
+              FluxerToast(
+                message: FluxerLocalizations.of(
+                  context,
+                ).chatMessageTranslateFailed,
+                variant: FluxerToastVariant.danger,
+              ),
+            );
+      }
+      break;
+    } finally {
+      activeTranslations.remove(message.id);
+    }
+  }
+}
+
+Future<void> _restoreLoadedMessages(
+  BuildContext context,
+  WidgetRef ref,
+  List<Message> messages,
+) async {
+  final MessageTranslationService service = ref.read(
+    messageTranslationServiceProvider,
+  );
+  for (final Message message in messages) {
+    if (message.translation == null || message.translation!.showOriginal) {
+      continue;
+    }
+    final Message restored = await service.setShowOriginal(
+      message: message,
+      showOriginal: true,
+    );
+    if (!context.mounted) {
+      return;
+    }
+    ref
+        .read(chatViewModelProvider.notifier)
+        .applyMessageTranslation(
+          messageId: restored.id,
+          translation: restored.translation,
+        );
   }
 }
 

@@ -1,0 +1,88 @@
+name: Android translated APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build translated ARM64 APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: axi92/flutter-action@72633a794ba0b23276fa4fc465a6cacb758a90c5
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+
+      - name: Set up Rust for the native markdown parser
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            . "$HOME/.cargo/env"
+          fi
+          rustup show active-toolchain || rustup toolchain install stable
+          rustup target add aarch64-linux-android x86_64-unknown-linux-gnu
+          (cd fluxer && rustup toolchain install && rustup target add aarch64-linux-android)
+          flutter config --enable-native-assets
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;28.2.13676358"
+
+      - name: Configure OSS build
+        run: dart tool/configure_build.dart --profile=oss
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Generate sources
+        run: dart run build_runner build
+
+      - name: Check formatting
+        run: bash tool/format_dart.sh --output=none --set-exit-if-changed
+
+      - name: Analyze project
+        run: bash tool/flutter_analyze.sh
+
+      - name: Run tests
+        run: bash tool/flutter_test_ci.sh
+
+      - name: Build translated ARM64 APK
+        run: |
+          version_name="$(python3 .github/scripts/app_version.py read)"
+          flutter build apk \
+            --release \
+            --flavor translatedUnifiedpush \
+            --target-platform android-arm64 \
+            --build-name "$version_name" \
+            --build-number "$GITHUB_RUN_NUMBER" \
+            --dart-define-from-file=tool/dart_defines/stable.json \
+            --dart-define=PUSH_PROVIDER=unifiedpush \
+            --dart-define="BUILD_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: fluxer-translated-android-arm64
+          path: build/app/outputs/flutter-apk/app-translatedunifiedpush-release.apk
+          if-no-files-found: error
+          retention-days: 30

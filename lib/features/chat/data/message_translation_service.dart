@@ -19,6 +19,10 @@ class MessageTranslationService {
   final LinkedHashMap<String, String?> _detections =
       LinkedHashMap<String, String?>();
 
+  static final RegExp _protectedMessageContent = RegExp(
+    r'```[\s\S]*?```|`[^`\n]*`|https?://[^\s<>]+|<[@#][!&]?\d+>|<a?:[A-Za-z0-9_]+:\d+>|@(?:everyone|here)',
+  );
+
   Future<bool> isAvailable() async {
     return await _firstAvailable() != null;
   }
@@ -57,12 +61,32 @@ class MessageTranslationService {
       throw const MessageTranslationUnavailableException();
     }
     try {
+      final List<String> protectedParts = <String>[];
+      final String translatableContent = message.content.replaceAllMapped(
+        _protectedMessageContent,
+        (Match match) {
+          final int index = protectedParts.length;
+          protectedParts.add(match.group(0)!);
+          return 'ZXQFLUXERPART${index}ENDZXQ';
+        },
+      );
       final TranslatedText result = await source.translate(
-        text: message.content,
+        text: translatableContent,
         targetLanguage: targetLanguage,
       );
+      String translatedContent = result.translatedContent;
+      for (int i = 0; i < protectedParts.length; i++) {
+        final String placeholder = 'ZXQFLUXERPART${i}ENDZXQ';
+        if (!translatedContent.contains(placeholder)) {
+          throw const MessageTranslationFailedException();
+        }
+        translatedContent = translatedContent.replaceFirst(
+          placeholder,
+          protectedParts[i],
+        );
+      }
       final MessageTranslation translation = MessageTranslation(
-        translatedContent: result.translatedContent,
+        translatedContent: translatedContent,
         sourceLanguageCode: result.sourceLanguageCode,
         sourceContent: message.content,
         targetLanguageCode: result.targetLanguageCode,

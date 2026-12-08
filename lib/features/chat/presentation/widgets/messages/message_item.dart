@@ -1928,11 +1928,24 @@ class _MessageItemState extends ConsumerState<MessageItem> {
         markdown,
         if (isTranslating)
           const MessageTranslatingIndicator()
-        else if (translation != null)
+        else if (translation != null) ...<Widget>[
+          if (!translation.showOriginal)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(top: 3),
+              child: Text(
+                translation.sourceContent,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.textStyles.smallText.copyWith(
+                  color: context.colors.textChatMuted,
+                ),
+              ),
+            ),
           MessageTranslationIndicator(
             translation: translation,
             onToggleOriginal: () => _toggleTranslationOriginal(msg),
           ),
+        ],
       ],
     );
   }
