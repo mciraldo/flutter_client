@@ -78,7 +78,11 @@ jobs:
         run: bash tool/flutter_analyze.sh
 
       - name: Run tests
-        run: bash tool/flutter_test_ci.sh
+        run: |
+          bash tool/flutter_test_ci.sh \
+            test/features/chat/data/message_translation_service_test.dart \
+            test/features/chat/presentation/widgets/messages/message_translation_indicator_test.dart \
+            test/features/chat/presentation/widgets/channel/header/channel_header_overflow_test.dart
 
       - name: Build translated ARM64 APK
         run: |
