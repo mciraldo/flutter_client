@@ -27,6 +27,21 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.50.2
+          cache: true
+
+      - name: Cache Android and Dart build data
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cargo/registry
+            ~/.cargo/git
+            .dart_tool/build
+          key: ${{ runner.os }}-translated-${{ hashFiles('pubspec.lock', 'pubspec.yaml', 'build.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-translated-
 
       - name: Configure preinstalled Android SDK
         run: |

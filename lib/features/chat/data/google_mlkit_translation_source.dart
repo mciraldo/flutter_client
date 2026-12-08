@@ -10,6 +10,10 @@ import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 /// performs detection and translation locally. No API key or server request
 /// is used by this source.
 class GoogleMlKitTranslationSource implements MessageTranslationSource {
+  final OnDeviceTranslatorModelManager _modelManager =
+      OnDeviceTranslatorModelManager();
+  final Set<String> _downloadedModels = <String>{};
+
   static const Map<String, TranslateLanguage> _languages =
       <String, TranslateLanguage>{
         'af': TranslateLanguage.afrikaans,
@@ -84,6 +88,9 @@ class GoogleMlKitTranslationSource implements MessageTranslationSource {
       throw const MessageTranslationUnsupportedLanguageException();
     }
 
+    await _ensureModel(source);
+    await _ensureModel(target);
+
     final OnDeviceTranslator translator = OnDeviceTranslator(
       sourceLanguage: source,
       targetLanguage: target,
@@ -98,5 +105,22 @@ class GoogleMlKitTranslationSource implements MessageTranslationSource {
     } finally {
       await translator.close();
     }
+  }
+
+  Future<void> _ensureModel(TranslateLanguage language) async {
+    final String code = language.bcpCode;
+    if (_downloadedModels.contains(code)) {
+      return;
+    }
+    if (!await _modelManager.isModelDownloaded(code)) {
+      final bool downloaded = await _modelManager.downloadModel(
+        code,
+        isWifiRequired: false,
+      );
+      if (!downloaded) {
+        throw const MessageTranslationFailedException();
+      }
+    }
+    _downloadedModels.add(code);
   }
 }
