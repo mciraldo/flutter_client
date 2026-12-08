@@ -10,10 +10,6 @@ import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 /// performs detection and translation locally. No API key or server request
 /// is used by this source.
 class GoogleMlKitTranslationSource implements MessageTranslationSource {
-  final OnDeviceTranslatorModelManager _modelManager =
-      OnDeviceTranslatorModelManager();
-  final Set<String> _downloadedModels = <String>{};
-
   static const Map<String, TranslateLanguage> _languages =
       <String, TranslateLanguage>{
         'af': TranslateLanguage.afrikaans,
@@ -88,51 +84,30 @@ class GoogleMlKitTranslationSource implements MessageTranslationSource {
       throw const MessageTranslationUnsupportedLanguageException();
     }
 
-    await _ensureModel(source);
-    await _ensureModel(target);
-
-    final OnDeviceTranslator translator = OnDeviceTranslator(
-      sourceLanguage: source,
-      targetLanguage: target,
-    );
-    try {
-      final String translated = await translator.translateText(text);
-      return TranslatedText(
-        translatedContent: translated,
-        sourceLanguageCode: sourceCode ?? '',
-        targetLanguageCode: targetLanguage,
-      );
-    } finally {
-      await translator.close();
-    }
-  }
-
-  Future<void> _ensureModel(TranslateLanguage language) async {
-    final String code = language.bcpCode;
-    if (_downloadedModels.contains(code)) {
-      return;
-    }
+    // The plugin's translateText() calls ML Kit's official
+    // downloadModelIfNeeded() path.  Calling the lower-level model manager
+    // first is unreliable on some devices (its check can fail transiently),
+    // and turned a valid translation into the generic UI error.
     Object? lastError;
-    for (int attempt = 0; attempt < 3; attempt++) {
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final OnDeviceTranslator translator = OnDeviceTranslator(
+        sourceLanguage: source,
+        targetLanguage: target,
+      );
       try {
-        if (await _modelManager.isModelDownloaded(code)) {
-          _downloadedModels.add(code);
-          return;
-        }
-        final bool downloaded = await _modelManager.downloadModel(
-          code,
-          isWifiRequired: false,
+        final String translated = await translator.translateText(text);
+        return TranslatedText(
+          translatedContent: translated,
+          sourceLanguageCode: sourceCode ?? '',
+          targetLanguageCode: targetLanguage,
         );
-        if (downloaded || await _modelManager.isModelDownloaded(code)) {
-          _downloadedModels.add(code);
-          return;
-        }
-        lastError = StateError('ML Kit model download returned false: $code');
       } on Object catch (error) {
         lastError = error;
-      }
-      if (attempt < 2) {
-        await Future<void>.delayed(Duration(seconds: attempt + 1));
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+      } finally {
+        await translator.close();
       }
     }
     throw MessageTranslationFailedException(lastError);
