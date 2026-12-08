@@ -1,5 +1,6 @@
 import 'dart:collection';
 
+import 'package:flutter/foundation.dart';
 import 'package:fluxer_app/core/database/daos/message_dao.dart';
 import 'package:fluxer_app/features/chat/data/message_translation_source.dart';
 import 'package:fluxer_app/features/chat/domain/message.dart';
@@ -93,11 +94,18 @@ class MessageTranslationService {
         sourceContent: message.content,
         targetLanguageCode: result.targetLanguageCode,
       );
-      await _messageDao.saveTranslation(
-        channelId: message.channelId,
-        messageId: message.id,
-        translation: translation,
-      );
+      // The database is only a cache. A local migration or write lock must
+      // never turn a successful on-device translation into a visible failure.
+      // Return the translated message even when persisting the cache fails.
+      try {
+        await _messageDao.saveTranslation(
+          channelId: message.channelId,
+          messageId: message.id,
+          translation: translation,
+        );
+      } on Object catch (error, stackTrace) {
+        debugPrint('Unable to cache message translation: $error\n$stackTrace');
+      }
       return message.copyWith(translation: translation);
     } on MessageTranslationUnavailableException {
       rethrow;
