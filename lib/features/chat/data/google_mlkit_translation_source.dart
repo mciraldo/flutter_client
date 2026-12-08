@@ -112,15 +112,29 @@ class GoogleMlKitTranslationSource implements MessageTranslationSource {
     if (_downloadedModels.contains(code)) {
       return;
     }
-    if (!await _modelManager.isModelDownloaded(code)) {
-      final bool downloaded = await _modelManager.downloadModel(
-        code,
-        isWifiRequired: false,
-      );
-      if (!downloaded) {
-        throw const MessageTranslationFailedException();
+    Object? lastError;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (await _modelManager.isModelDownloaded(code)) {
+          _downloadedModels.add(code);
+          return;
+        }
+        final bool downloaded = await _modelManager.downloadModel(
+          code,
+          isWifiRequired: false,
+        );
+        if (downloaded || await _modelManager.isModelDownloaded(code)) {
+          _downloadedModels.add(code);
+          return;
+        }
+        lastError = StateError('ML Kit model download returned false: $code');
+      } on Object catch (error) {
+        lastError = error;
+      }
+      if (attempt < 2) {
+        await Future<void>.delayed(Duration(seconds: attempt + 1));
       }
     }
-    _downloadedModels.add(code);
+    throw MessageTranslationFailedException(lastError);
   }
 }
