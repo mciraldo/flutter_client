@@ -28,6 +28,9 @@ jobs:
           channel: stable
           flutter-version: 3.50.2
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Set up Rust for the native markdown parser
         run: |
           if ! command -v cargo >/dev/null 2>&1; then
@@ -43,6 +46,7 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
+          sdkmanager --version
           sdkmanager --install \
             "platforms;android-37.0" \
             "build-tools;37.0.0" \
