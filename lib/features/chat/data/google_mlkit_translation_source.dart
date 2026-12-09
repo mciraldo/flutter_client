@@ -10,6 +10,9 @@ import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 /// performs detection and translation locally. No API key or server request
 /// is used by this source.
 class GoogleMlKitTranslationSource implements MessageTranslationSource {
+  final OnDeviceTranslatorModelManager _modelManager =
+      OnDeviceTranslatorModelManager();
+
   static const Map<String, TranslateLanguage> _languages =
       <String, TranslateLanguage>{
         'af': TranslateLanguage.afrikaans,
@@ -84,10 +87,13 @@ class GoogleMlKitTranslationSource implements MessageTranslationSource {
       throw const MessageTranslationUnsupportedLanguageException();
     }
 
-    // The plugin's translateText() calls ML Kit's official
-    // downloadModelIfNeeded() path.  Calling the lower-level model manager
-    // first is unreliable on some devices (its check can fail transiently),
-    // and turned a valid translation into the generic UI error.
+    // Prime the models when the manager is available. This makes the first
+    // translation reliable on emulators and devices with a fresh Play
+    // Services install. It is deliberately best effort: the translator's
+    // own downloadModelIfNeeded() remains the authoritative fallback.
+    await _tryEnsureModel(source);
+    await _tryEnsureModel(target);
+
     Object? lastError;
     for (int attempt = 0; attempt < 2; attempt++) {
       final OnDeviceTranslator translator = OnDeviceTranslator(
@@ -111,5 +117,19 @@ class GoogleMlKitTranslationSource implements MessageTranslationSource {
       }
     }
     throw MessageTranslationFailedException(lastError);
+  }
+
+  Future<void> _tryEnsureModel(TranslateLanguage language) async {
+    final String code = language.bcpCode;
+    try {
+      if (await _modelManager.isModelDownloaded(code)) {
+        return;
+      }
+      await _modelManager.downloadModel(code, isWifiRequired: false);
+    } on Object catch (error, stackTrace) {
+      // A transient model-manager error must not prevent ML Kit's built-in
+      // download path from attempting the translation.
+      debugPrint('Unable to prefetch ML Kit model $code: $error\n$stackTrace');
+    }
   }
 }
